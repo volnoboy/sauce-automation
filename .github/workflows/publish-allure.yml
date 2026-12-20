@@ -23,7 +23,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
       with:
         ref: ${{ github.event.repository.default_branch }}
     - name: Identify report destination
@@ -31,7 +31,7 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash .github/scripts/publish-allure.sh resolve
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' }}
       with:
         node-version: lts/*
@@ -40,7 +40,7 @@ jobs:
       run: npm ci
     - name: Download test results
       if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' }}
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         name: allure-results
         path: ${{ runner.temp }}/allure-results
@@ -99,13 +99,13 @@ jobs:
       run: bash .github/scripts/publish-allure.sh collect
     - name: Upload Pages collection
       if: ${{ steps.collection.outputs.ready == 'true' }}
-      uses: actions/upload-pages-artifact@v4
+      uses: actions/upload-pages-artifact@v5
       with:
         path: ${{ runner.temp }}/site
     - name: Deploy Pages collection
       id: deployment
       if: ${{ steps.collection.outputs.ready == 'true' }}
-      uses: actions/deploy-pages@v4
+      uses: actions/deploy-pages@v5
     - name: Build preview link
       id: preview
       if: ${{ steps.target.outputs.mode == 'pr' && steps.deployment.outcome == 'success' }}
@@ -115,17 +115,17 @@ jobs:
       run: echo "url=${PAGE_URL%/}/pr-$PR_NUMBER/" >> "$GITHUB_OUTPUT"
     - name: Update PR report comment
       if: ${{ steps.target.outputs.mode == 'pr' && steps.deployment.outcome == 'success' }}
-      uses: marocchino/sticky-pull-request-comment@v2
+      uses: marocchino/sticky-pull-request-comment@v3
       with:
-        number: ${{ steps.target.outputs.number }}
+        number_force: ${{ steps.target.outputs.number }}
         header: allure-report
         message: |
           📊 [View Allure report for this PR](${{ steps.preview.outputs.url }})
     - name: Mark closed PR preview as removed
       if: ${{ steps.target.outputs.mode == 'cleanup' && steps.deployment.outcome == 'success' }}
-      uses: marocchino/sticky-pull-request-comment@v2
+      uses: marocchino/sticky-pull-request-comment@v3
       with:
-        number: ${{ steps.target.outputs.number }}
+        number_force: ${{ steps.target.outputs.number }}
         header: allure-report
         only_update: true
         message: Allure preview removed because this PR is closed.
