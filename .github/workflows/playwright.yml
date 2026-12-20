@@ -4,14 +4,14 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+    types: [opened, synchronize, reopened, closed]
 jobs:
   test:
+    if: ${{ github.event.action != 'closed' }}
     timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    outputs:
-      pages_ready: ${{ steps.pages_upload.outcome == 'success' }}
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-node@v4
@@ -33,12 +33,13 @@ jobs:
         else
           echo "No Allure test results were produced."
         fi
-    - name: Upload report for GitHub Pages
-      id: pages_upload
-      if: ${{ !cancelled() && github.event_name == 'push' && steps.allure_report.outputs.ready == 'true' }}
-      uses: actions/upload-pages-artifact@v4
+    - name: Upload Allure results for publishing
+      if: ${{ !cancelled() && steps.allure_report.outputs.ready == 'true' }}
+      uses: actions/upload-artifact@v4
       with:
-        path: allure-report/
+        name: allure-results
+        path: allure-results/
+        retention-days: 14
     - name: Upload Allure report
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v4
@@ -53,18 +54,3 @@ jobs:
         name: playwright-report
         path: playwright-report/
         retention-days: 14
-
-  deploy-report:
-    needs: test
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.test.outputs.pages_ready == 'true' }}
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-    - name: Deploy Allure report to GitHub Pages
-      id: deployment
-      uses: actions/deploy-pages@v4

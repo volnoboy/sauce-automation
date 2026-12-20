@@ -1,0 +1,131 @@
+name: Publish Allure reports
+
+on:
+  workflow_run:
+    workflows: ["Playwright Tests"]
+    types: [completed]
+
+concurrency:
+  group: allure-pages-publisher
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+    - name: Identify report destination
+      id: target
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash .github/scripts/publish-allure.sh resolve
+    - uses: actions/setup-node@v4
+      if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' }}
+      with:
+        node-version: lts/*
+    - name: Install report generator
+      if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' }}
+      run: npm ci
+    - name: Download test results
+      if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' }}
+      uses: actions/download-artifact@v4
+      with:
+        name: allure-results
+        path: ${{ runner.temp }}/allure-results
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ github.token }}
+    - name: Generate report
+      if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' }}
+      env:
+        REPORT_MODE: ${{ steps.target.outputs.mode }}
+        PR_NUMBER: ${{ steps.target.outputs.number }}
+        REPORT_SHA: ${{ github.event.workflow_run.head_sha }}
+        REPORT_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        REPORT_RUN_ID: ${{ github.event.workflow_run.id }}
+        REPORT_RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+        REPORT_BASE: ${{ steps.target.outputs.base }}
+      run: |
+        if [[ "$REPORT_MODE" == pr ]]; then
+          ref="refs/pull/$PR_NUMBER/merge"
+          ref_name="$PR_NUMBER/merge"
+          head_ref="$REPORT_BRANCH"
+        else
+          ref="refs/heads/$REPORT_BRANCH"
+          ref_name="$REPORT_BRANCH"
+          head_ref=""
+        fi
+        env GITHUB_SHA="$REPORT_SHA" GITHUB_REF="$ref" GITHUB_REF_NAME="$ref_name" GITHUB_HEAD_REF="$head_ref" GITHUB_BASE_REF="$REPORT_BASE" GITHUB_RUN_ID="$REPORT_RUN_ID" GITHUB_RUN_NUMBER="$REPORT_RUN_NUMBER" GITHUB_WORKFLOW="Playwright Tests" GITHUB_JOB=test npx allure awesome "$RUNNER_TEMP/allure-results" --single-file --output "$RUNNER_TEMP/generated"
+    - name: Prepare standalone report
+      if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' }}
+      run: |
+        mkdir -p allure-publish
+        cp "$RUNNER_TEMP/generated/index.html" allure-publish/index.html
+    - name: Publish main report to gh-pages
+      if: ${{ steps.target.outputs.mode == 'main' }}
+      uses: peaceiris/actions-gh-pages@v4
+      with:
+        github_token: ${{ github.token }}
+        publish_branch: gh-pages
+        publish_dir: ./allure-publish
+        keep_files: true
+    - name: Publish PR preview to gh-pages
+      if: ${{ steps.target.outputs.mode == 'pr' }}
+      uses: peaceiris/actions-gh-pages@v4
+      with:
+        github_token: ${{ github.token }}
+        publish_branch: gh-pages
+        publish_dir: ./allure-publish
+        destination_dir: pr-${{ steps.target.outputs.number }}
+        keep_files: true
+    - name: Clean up closed PR preview and collect Pages files
+      id: collection
+      if: ${{ steps.target.outputs.mode == 'main' || steps.target.outputs.mode == 'pr' || steps.target.outputs.mode == 'cleanup' }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPORT_MODE: ${{ steps.target.outputs.mode }}
+        PR_NUMBER: ${{ steps.target.outputs.number }}
+      run: bash .github/scripts/publish-allure.sh collect
+    - name: Upload Pages collection
+      if: ${{ steps.collection.outputs.ready == 'true' }}
+      uses: actions/upload-pages-artifact@v4
+      with:
+        path: ${{ runner.temp }}/site
+    - name: Deploy Pages collection
+      id: deployment
+      if: ${{ steps.collection.outputs.ready == 'true' }}
+      uses: actions/deploy-pages@v4
+    - name: Build preview link
+      id: preview
+      if: ${{ steps.target.outputs.mode == 'pr' && steps.deployment.outcome == 'success' }}
+      env:
+        PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        PR_NUMBER: ${{ steps.target.outputs.number }}
+      run: echo "url=${PAGE_URL%/}/pr-$PR_NUMBER/" >> "$GITHUB_OUTPUT"
+    - name: Update PR report comment
+      if: ${{ steps.target.outputs.mode == 'pr' && steps.deployment.outcome == 'success' }}
+      uses: marocchino/sticky-pull-request-comment@v2
+      with:
+        number: ${{ steps.target.outputs.number }}
+        header: allure-report
+        message: |
+          📊 [View Allure report for this PR](${{ steps.preview.outputs.url }})
+    - name: Mark closed PR preview as removed
+      if: ${{ steps.target.outputs.mode == 'cleanup' && steps.deployment.outcome == 'success' }}
+      uses: marocchino/sticky-pull-request-comment@v2
+      with:
+        number: ${{ steps.target.outputs.number }}
+        header: allure-report
+        only_update: true
+        message: Allure preview removed because this PR is closed.
